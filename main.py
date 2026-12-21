@@ -28,7 +28,7 @@ def get_author_password() -> str:
             return str(st.secrets["AUTHOR_PASSWORD"])
     except Exception:
         pass
-    return os.environ.get("AUTHOR_PASSWORD", "zemrog3791.")
+    return os.environ.get("AUTHOR_PASSWORD", "fika6002.")
 
 
 AUTHOR_PASSWORD = get_author_password()
@@ -86,8 +86,7 @@ LEGAL_TEXT = (
     "Bu platform yalnızca manevi farkındalık ve bilgi paylaşımı amacıyla sunulmaktadır; "
     "Mevcut yasal istisnalar saklı kalmak kaydıyla, platformdaki arayüz, yazılım kodu ve özgün "
     "derlemeler izinsiz kopyalanamaz, çoğaltılamaz, dağıtılamaz veya ticari amaçla kullanılamaz. "
-    "Belirtilen kaynak adresleri yalnızca referans 
-    niteliğindedir "
+    "Belirtilen kaynak adresleri yalnızca referans niteliğindedir. "
     "Metinlerin ve kaynak atıflarının bir kısmı yapay zeka destekli derleme niteliğinde olabilir; "
     "bu süreçte ifade, bağlam veya kaynak kaymaları oluşabilir. Temel metinlerin aslını ve "
     "doğruluğunu ilgili ilk kaynaktan kontrol etmek kullanıcının sorumluluğundadır. "
