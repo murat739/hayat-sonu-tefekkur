@@ -84,18 +84,14 @@ DEFAULT_QUOTES = [
 
 LEGAL_TEXT = (
     "Bu platform yalnızca manevi farkındalık ve bilgi paylaşımı amacıyla sunulmaktadır; "
-    "ticari bir gaye güdülmemektedir ve gelir elde etme amacı taşımaz. "
-    "Meal metinleri ilgili kaynak sitedeki yayından birebir aktarılmıştır. "
-    "Platformda yer alan içerikler kopyalanamaz, kesilemez, yapıştırılamaz, çoğaltılamaz, "
-    "paylaşılamaz ve ticari amaçla kullanılamaz. Belirtilen kaynak adresleri yalnızca referans "
-    "niteliğindedir; ilgili siteyle resmî bir ortaklık, temsil veya onay ilişkisi yoktur. "
+    "Mevcut yasal istisnalar saklı kalmak kaydıyla, platformdaki arayüz, yazılım kodu ve özgün "
+    "derlemeler izinsiz kopyalanamaz, çoğaltılamaz, dağıtılamaz veya ticari amaçla kullanılamaz. "
+    "Belirtilen kaynak adresleri yalnızca referans 
+    niteliğindedir "
     "Metinlerin ve kaynak atıflarının bir kısmı yapay zeka destekli derleme niteliğinde olabilir; "
     "bu süreçte ifade, bağlam veya kaynak kaymaları oluşabilir. Temel metinlerin aslını ve "
     "doğruluğunu ilgili ilk kaynaktan kontrol etmek kullanıcının sorumluluğundadır. "
-    "Platformda doğrudan bir iletişim adresi veya başvuru kanalı bulunmamaktadır; bu nedenle "
-    "olası bir hak talebi veya hata bildiriminden anında haberdar olunamayabilir. "
-    "İlgili yayın ortamı üzerinden iletilen bildirimler değerlendirmeye alındığında gerekli içerik "
-    "kaldırılır. Sunulan bilgilerin kullanımından ve yorumlanmasından doğabilecek sonuçlarda "
+    "Sunulan bilgilerin kullanımından ve yorumlanmasından doğabilecek sonuçlarda "
     "platform ve geliştirici tarafının hukuki, idari veya manevi sorumluluğu bulunmamaktadır."
 )
 
