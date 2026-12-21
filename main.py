@@ -1,0 +1,847 @@
+﻿from contextlib import closing
+import html
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+import streamlit as st
+import streamlit.components.v1 as components
+
+# ==========================================
+# SAYFA YAPILANDIRMASI (MOBİL UYUMLU)
+# ==========================================
+st.set_page_config(
+    page_title="Tefekkür-ü Mevt | Kabir ve Ötesi",
+    page_icon="⏳",
+    layout="centered",
+    initial_sidebar_state="collapsed",
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = str(BASE_DIR / "tefekkur_mevt.db")
+
+
+def get_author_password() -> str:
+    try:
+        if "AUTHOR_PASSWORD" in st.secrets:
+            return str(st.secrets["AUTHOR_PASSWORD"])
+    except Exception:
+        pass
+    return os.environ.get("AUTHOR_PASSWORD", "zemrog3791.")
+
+
+AUTHOR_PASSWORD = get_author_password()
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT_SECONDS = 60
+
+CATEGORIES = [
+    "Ayet-i Kerime",
+    "Hadis-i Şerif",
+    "Veli Görüşü",
+    "Dua Metni",
+    "Hikmetli Söz",
+    "Özel İçerik",
+]
+
+DEFAULT_QUOTES = [
+    (
+        "Ayet-i Kerime",
+        "Her nefis ölümü tadacaktır; sonra mutlaka bize döndürüleceksiniz.",
+        "Ankebût Suresi, 57. Ayet (Yapay Zeka Destekli Derleme)",
+    ),
+    (
+        "Ayet-i Kerime",
+        "O ki, hanginizin daha güzel davranışlarda bulunacağını sınamak için ölümü ve hayatı yaratmıştır.",
+        "Mülk Suresi, 2. Ayet (Yapay Zeka Destekli Derleme)",
+    ),
+    (
+        "Hadis-i Şerif",
+        "Lezzetleri kökünden kesip yok eden ölümü çokça anınız.",
+        "Tirmizî, Zühd, 4 (Yapay Zeka Destekli Derleme)",
+    ),
+    (
+        "Hadis-i Şerif",
+        "Kabir, ya cennet bahçelerinden bir bahçe yahut cehennem çukurlarından bir çukurdur.",
+        "Tirmizî, Kıyâmet, 26 (Yapay Zeka Destekli Derleme)",
+    ),
+    (
+        "Veli Görüşü",
+        "Ölüm bir yokluk ve sönüş değil; bir âlemden diğerine, darlıktan genişliğe ve asıl vatana intikaldir.",
+        "Muhyiddin İbnü'l-Arabî Hz. Atfı (Yapay Zeka Destekli Derleme)",
+    ),
+    (
+        "Veli Görüşü",
+        "Ölüm idam değil, hiçlik değil, fena değil; belki tebdil-i mekan, vazife-i hayattan terhis ve dostlara kavuşma köprüsüdür.",
+        "Bediüzzaman Said Nursî Hz. Atfı (Yapay Zeka Destekli Derleme)",
+    ),
+    (
+        "Dua Metni",
+        "Allah'ım, kabir azabından, cehennem azabından, hayat ve ölüm fitnesinden sana sığınırım; akıbetimizi hayır eyle.",
+        "Me'sûr Dua Derlemesi (Yapay Zeka Destekli Derleme)",
+    ),
+]
+
+LEGAL_TEXT = (
+    "Bu platform yalnızca manevi farkındalık ve bilgi paylaşımı amacıyla sunulmaktadır; "
+    "ticari bir gaye güdülmemektedir ve gelir elde etme amacı taşımaz. "
+    "Meal metinleri ilgili kaynak sitedeki yayından birebir aktarılmıştır. "
+    "Platformda yer alan içerikler kopyalanamaz, kesilemez, yapıştırılamaz, çoğaltılamaz, "
+    "paylaşılamaz ve ticari amaçla kullanılamaz. Belirtilen kaynak adresleri yalnızca referans "
+    "niteliğindedir; ilgili siteyle resmî bir ortaklık, temsil veya onay ilişkisi yoktur. "
+    "Metinlerin ve kaynak atıflarının bir kısmı yapay zeka destekli derleme niteliğinde olabilir; "
+    "bu süreçte ifade, bağlam veya kaynak kaymaları oluşabilir. Temel metinlerin aslını ve "
+    "doğruluğunu ilgili ilk kaynaktan kontrol etmek kullanıcının sorumluluğundadır. "
+    "Platformda doğrudan bir iletişim adresi veya başvuru kanalı bulunmamaktadır; bu nedenle "
+    "olası bir hak talebi veya hata bildiriminden anında haberdar olunamayabilir. "
+    "İlgili yayın ortamı üzerinden iletilen bildirimler değerlendirmeye alındığında gerekli içerik "
+    "kaldırılır. Sunulan bilgilerin kullanımından ve yorumlanmasından doğabilecek sonuçlarda "
+    "platform ve geliştirici tarafının hukuki, idari veya manevi sorumluluğu bulunmamaktadır."
+)
+
+
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, timeout=15.0, isolation_level=None)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=15000;")
+    return conn
+
+
+def init_db() -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sozler (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kategori TEXT NOT NULL,
+                    metin TEXT NOT NULL,
+                    kaynak TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS meta_durum (
+                    anahtar TEXT PRIMARY KEY,
+                    deger TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+
+
+def is_db_explicitly_wiped() -> bool:
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT deger FROM meta_durum WHERE anahtar = 'db_wiped'"
+        ).fetchone()
+    return bool(row and row[0] == "1")
+
+
+def seed_default_quotes_if_empty() -> None:
+    if is_db_explicitly_wiped():
+        return
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM sozler").fetchone()[0]
+            if count == 0:
+                conn.executemany(
+                    "INSERT INTO sozler (kategori, metin, kaynak) VALUES (?, ?, ?)",
+                    DEFAULT_QUOTES,
+                )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+
+
+def get_all_quotes() -> list[tuple[int, str, str, str]]:
+    with closing(get_conn()) as conn:
+        return conn.execute(
+            "SELECT id, kategori, metin, kaynak FROM sozler ORDER BY id ASC"
+        ).fetchall()
+
+
+def add_quote(kategori: str, metin: str, kaynak: str) -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            conn.execute(
+                "INSERT INTO sozler (kategori, metin, kaynak) VALUES (?, ?, ?)",
+                (kategori.strip(), metin.strip(), kaynak.strip()),
+            )
+            conn.execute(
+                """
+                INSERT INTO meta_durum (anahtar, deger) VALUES ('db_wiped', '0')
+                ON CONFLICT(anahtar) DO UPDATE SET deger = '0'
+                """
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+
+
+def update_quote(quote_id: int, kategori: str, metin: str, kaynak: str) -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            conn.execute(
+                "UPDATE sozler SET kategori = ?, metin = ?, kaynak = ? WHERE id = ?",
+                (kategori.strip(), metin.strip(), kaynak.strip(), int(quote_id)),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+
+
+def delete_quote(quote_id: int) -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            conn.execute("DELETE FROM sozler WHERE id = ?", (int(quote_id),))
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+
+
+def wipe_all_database_atomically() -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            conn.execute("DELETE FROM sozler;")
+            has_seq = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+            ).fetchone()
+            if has_seq:
+                conn.execute("DELETE FROM sqlite_sequence WHERE name = 'sozler';")
+            conn.execute(
+                """
+                INSERT INTO meta_durum (anahtar, deger) VALUES ('db_wiped', '1')
+                ON CONFLICT(anahtar) DO UPDATE SET deger = '1'
+                """
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+    with closing(get_conn()) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
+
+def restore_default_quotes() -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            conn.execute("DELETE FROM sozler;")
+            has_seq = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+            ).fetchone()
+            if has_seq:
+                conn.execute("DELETE FROM sqlite_sequence WHERE name = 'sozler';")
+            conn.executemany(
+                "INSERT INTO sozler (kategori, metin, kaynak) VALUES (?, ?, ?)",
+                DEFAULT_QUOTES,
+            )
+            conn.execute(
+                """
+                INSERT INTO meta_durum (anahtar, deger) VALUES ('db_wiped', '0')
+                ON CONFLICT(anahtar) DO UPDATE SET deger = '0'
+                """
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+
+
+init_db()
+if "initialized_once" not in st.session_state:
+    seed_default_quotes_if_empty()
+    st.session_state.initialized_once = True
+
+if "is_author_authenticated" not in st.session_state:
+    st.session_state.is_author_authenticated = False
+
+if "editing_quote_id" not in st.session_state:
+    st.session_state.editing_quote_id = None
+
+if "failed_login_count" not in st.session_state:
+    st.session_state.failed_login_count = 0
+
+if "lockout_until" not in st.session_state:
+    st.session_state.lockout_until = 0.0
+
+if "confirm_wipe_all" not in st.session_state:
+    st.session_state.confirm_wipe_all = False
+
+# ==========================================
+# GENEL KOPYALAMA ENGELİ, MOBİL TEMA VE SİYAH YAPIŞTIRMA
+# ==========================================
+st.markdown(
+    """
+<style>
+    /* Beyaz üst barı kaldır / gizle */
+    [data-testid="stHeader"],
+    header[data-testid="stHeader"],
+    .stAppDeployButton,
+    #MainMenu {
+        display: none !important;
+        height: 0 !important;
+        background: transparent !important;
+    }
+
+    html, body, .stApp, [data-testid="stAppViewContainer"] {
+        background: radial-gradient(circle at top, #171c24 0%, #0c0f14 62%, #060709 100%) !important;
+        color: #ebe6dc !important;
+        font-family: Georgia, 'Times New Roman', serif;
+        -webkit-user-select: none !important;
+        user-select: none !important;
+        -webkit-touch-callout: none !important;
+        overflow-x: hidden !important;
+    }
+
+    .block-container {
+        padding-top: 0.45rem !important;
+        padding-bottom: 1.5rem !important;
+        padding-left: 0.5rem !important;
+        padding-right: 0.5rem !important;
+        max-width: 720px !important;
+        width: 100% !important;
+        margin: 0 auto !important;
+    }
+
+    /* Word'den yapıştırılan veya yazılan tüm metin alanlarını net SİYAH yap */
+    textarea,
+    input,
+    [data-baseweb="textarea"] textarea,
+    [data-baseweb="input"] input,
+    [contenteditable="true"],
+    [contenteditable="true"] * {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+        background-color: #ffffff !important;
+        -webkit-user-select: text !important;
+        user-select: text !important;
+        -webkit-touch-callout: default !important;
+    }
+
+    textarea,
+    input[type="text"],
+    input[type="password"] {
+        font-size: 16px !important;
+        line-height: 1.5 !important;
+        border-radius: 10px !important;
+        border: 1px solid rgba(212, 175, 55, 0.55) !important;
+    }
+
+    .stButton > button,
+    .stFormSubmitButton > button {
+        width: 100% !important;
+        min-height: 42px !important;
+        border-radius: 10px !important;
+        font-size: 0.92rem !important;
+    }
+
+    [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap !important;
+        gap: 0.4rem !important;
+    }
+
+    .quote-card {
+        background: rgba(22, 26, 34, 0.85);
+        border: 1px solid rgba(212, 175, 55, 0.25);
+        border-radius: 12px;
+        padding: 0.7rem 0.8rem;
+        margin-bottom: 0.5rem;
+        font-family: 'Segoe UI', Tahoma, sans-serif;
+        font-size: 0.88rem;
+        line-height: 1.45;
+        word-break: break-word;
+    }
+
+    .legal-box {
+        background: rgba(25, 22, 16, 0.92);
+        border: 1px solid rgba(212, 175, 55, 0.38);
+        border-left: 4px solid #d4af37;
+        border-radius: 12px;
+        padding: 0.85rem 1rem;
+        margin-top: 1rem;
+        font-family: 'Segoe UI', Tahoma, sans-serif;
+        font-size: clamp(0.8rem, 2.8vw, 0.9rem);
+        line-height: 1.62;
+        color: #d6cfc0;
+        word-break: break-word;
+    }
+    .legal-title {
+        color: #e8c766;
+        font-weight: 700;
+        margin-bottom: 0.35rem;
+    }
+
+    @media (max-width: 640px) {
+        [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            flex: 1 1 100% !important;
+            width: 100% !important;
+            min-width: 100% !important;
+        }
+        .quote-actions [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            flex: 1 1 46% !important;
+            width: 46% !important;
+            min-width: 120px !important;
+        }
+    }
+</style>
+<script>
+    (function() {
+        const isEditable = (el) => {
+            if (!el) return false;
+            const tag = el.tagName ? el.tagName.toUpperCase() : '';
+            return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable || Boolean(el.closest && el.closest('[contenteditable="true"]'));
+        };
+        const block = (e) => {
+            if (isEditable(e.target)) return;
+            e.preventDefault();
+            return false;
+        };
+        document.addEventListener('contextmenu', block, true);
+        document.addEventListener('copy', block, true);
+        document.addEventListener('cut', block, true);
+        document.addEventListener('paste', (e) => {
+            if (!isEditable(e.target)) {
+                e.preventDefault();
+                return false;
+            }
+            const target = e.target;
+            target.style.setProperty('color', '#000000', 'important');
+            target.style.setProperty('-webkit-text-fill-color', '#000000', 'important');
+            target.style.setProperty('background-color', '#ffffff', 'important');
+        }, true);
+        document.addEventListener('dragstart', block, true);
+        document.addEventListener('keydown', (e) => {
+            if (isEditable(e.target)) return;
+            if ((e.ctrlKey || e.metaKey) && ['c','x','v','a','s','u','p'].includes(e.key.toLowerCase())) {
+                e.preventDefault();
+                return false;
+            }
+        }, true);
+    })();
+</script>
+""",
+    unsafe_allow_html=True,
+)
+
+# ==========================================
+# BAŞLIK
+# ==========================================
+st.markdown(
+    """
+<div style="text-align:center; padding: 0.15rem 0.2rem 0.35rem 0.2rem;">
+    <div style="font-family:Georgia, 'Times New Roman', serif; font-size:clamp(1.45rem, 5.5vw, 2.35rem); font-weight:700; color:#e0bd52; letter-spacing:0.8px; text-shadow:0 2px 14px rgba(224,189,82,0.25); line-height:1.15;">
+        Tefekkür-ü Mevt
+    </div>
+    <div style="font-family:'Segoe UI', sans-serif; font-size:clamp(0.76rem, 2.8vw, 0.94rem); color:#a4abb4; margin-top:0.15rem;">
+        Ölüm bir yokluk değil; hakikate ve kabir âlemine açılan tefekkür kapısıdır.
+    </div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+# ==========================================
+# İNTERAKTİF SAHNE
+# ==========================================
+quotes = get_all_quotes()
+payload = [{"kategori": k, "metin": m, "kaynak": s} for _, k, m, s in quotes]
+quotes_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+
+stage_html = f"""
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  * {{ box-sizing: border-box; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; }}
+  body {{ margin: 0; padding: 2px; background: transparent; color: #efe9dc; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }}
+  .top-grid {{ display: grid; grid-template-columns: 2.35fr 1fr; gap: 10px; align-items: stretch; }}
+  .card {{ background: linear-gradient(160deg, rgba(25,30,39,0.95), rgba(11,14,19,0.99)); border: 1px solid rgba(224,189,82,0.34); border-radius: 14px; padding: 8px; box-shadow: 0 10px 28px rgba(0,0,0,0.6); display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; overflow: hidden; }}
+  .grave-svg {{ width: 100%; height: auto; max-height: 220px; display: block; }}
+  .hg-svg {{ width: 100%; max-width: 120px; height: auto; max-height: 155px; display: block; }}
+  .hg-caption {{ margin-top: 4px; font-size: clamp(0.72rem, 2.3vw, 0.82rem); color: #d4b96a; text-align: center; font-style: italic; line-height: 1.25; }}
+  .hg-top {{ transform-origin: 90px 112px; animation: drainTop 9s linear infinite; }}
+  .hg-bot {{ transform-origin: 90px 198px; animation: fillBot 9s linear infinite; }}
+  .hg-stream {{ animation: pulse 0.9s ease-in-out infinite; }}
+  @keyframes drainTop {{ 0% {{ transform: scaleY(1); }} 90% {{ transform: scaleY(0.04); }} 100% {{ transform: scaleY(0); }} }}
+  @keyframes fillBot {{ 0% {{ transform: scaleY(0.06); }} 90% {{ transform: scaleY(1); }} 100% {{ transform: scaleY(1); }} }}
+  @keyframes pulse {{ 0%, 100% {{ opacity: 0.35; }} 50% {{ opacity: 1; }} }}
+  .player-card {{ margin-top: 10px; background: linear-gradient(145deg, rgba(20,24,32,0.96), rgba(9,11,15,0.99)); border: 1px solid rgba(224,189,82,0.42); border-radius: 16px; padding: clamp(12px, 3vw, 22px); box-shadow: 0 12px 36px rgba(0,0,0,0.68); width: 100%; }}
+  .stage-box {{ min-height: 150px; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4px; transition: opacity 0.35s ease, transform 0.35s ease; }}
+  .stage-box.fading {{ opacity: 0; transform: translateY(8px); }}
+  .badge {{ display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: clamp(0.66rem, 2.1vw, 0.76rem); font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; color: #121418; background: linear-gradient(90deg, #d4af37, #f5dc8b); margin-bottom: 8px; flex-shrink: 0; }}
+  .quote-text {{ font-family: Georgia, 'Times New Roman', serif; font-size: clamp(1.05rem, 4.1vw, 1.85rem); line-height: 1.48; color: #f7f2e7; width: 100%; margin-bottom: 8px; word-break: break-word; }}
+  .quote-source {{ font-size: clamp(0.76rem, 2.5vw, 0.94rem); color: #d4b662; font-style: italic; line-height: 1.35; }}
+  .progress-wrap {{ width: 100%; height: 5px; background: rgba(255,255,255,0.09); border-radius: 999px; overflow: hidden; margin: 10px 0; }}
+  .progress-bar {{ height: 100%; width: 0%; background: linear-gradient(90deg, #b89223, #f3d67d); transition: width 0.1s linear; }}
+  .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }}
+  .btn-group {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; width: 100%; }}
+  button.ctrl-btn {{ background: rgba(34, 40, 52, 0.96); color: #f0e6c8; border: 1px solid rgba(224,189,82,0.42); border-radius: 9px; padding: 8px 10px; font-size: clamp(0.78rem, 2.8vw, 0.88rem); font-weight: 500; cursor: pointer; }}
+  button.ctrl-btn.primary {{ background: linear-gradient(90deg, #c9a22e, #e8c766); color: #121418; font-weight: 600; border: none; }}
+  .meta-row {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; width: 100%; margin-top: 2px; }}
+  .speed-box {{ display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: #d6cbb0; flex: 1 1 200px; }}
+  .speed-box input[type="range"] {{ flex: 1; accent-color: #e0bd52; }}
+  .counter {{ font-size: 0.82rem; color: #b7bec8; font-weight: 600; }}
+
+  /* Mobilde mezarlık ve kum saatini yan yana küçük tutarak dikey taşmayı önle */
+  @media (max-width: 640px) {{
+    .top-grid {{ grid-template-columns: 1.85fr 1fr; gap: 6px; }}
+    .card {{ padding: 5px; border-radius: 12px; }}
+    .grave-svg {{ max-height: 125px; }}
+    .hg-svg {{ max-width: 66px; max-height: 92px; }}
+    .hg-caption {{ font-size: 0.64rem; margin-top: 2px; }}
+    .player-card {{ margin-top: 7px; padding: 10px; border-radius: 14px; }}
+    .stage-box {{ min-height: 125px; max-height: 195px; }}
+    .quote-text {{ font-size: clamp(1rem, 4.3vw, 1.35rem); line-height: 1.42; }}
+    button.ctrl-btn {{ padding: 8px 6px; font-size: 0.8rem; }}
+  }}
+</style>
+</head>
+<body oncontextmenu="return false;" oncopy="return false;" oncut="return false;" onpaste="return false;" ondragstart="return false;">
+  <div class="top-grid">
+    <div class="card">
+      <svg class="grave-svg" viewBox="0 0 880 328" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#080c14"/><stop offset="58%" stop-color="#1a2232"/><stop offset="100%" stop-color="#31271d"/></linearGradient>
+          <linearGradient id="meadow" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2c332b"/><stop offset="100%" stop-color="#1c201b"/></linearGradient>
+          <linearGradient id="earth" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4e3b2a"/><stop offset="35%" stop-color="#2a1e14"/><stop offset="100%" stop-color="#0d0906"/></linearGradient>
+          <linearGradient id="stone" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#9e9689"/><stop offset="100%" stop-color="#5a544c"/></linearGradient>
+          <radialGradient id="moon" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fff4cf" stop-opacity="0.95"/><stop offset="45%" stop-color="#d4af37" stop-opacity="0.22"/><stop offset="100%" stop-color="#d4af37" stop-opacity="0"/></radialGradient>
+          <radialGradient id="nur" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#f7dc88" stop-opacity="0.25"/><stop offset="100%" stop-color="#f7dc88" stop-opacity="0"/></radialGradient>
+        </defs>
+        <rect x="0" y="0" width="880" height="156" fill="url(#sky)" rx="12"/>
+        <circle cx="775" cy="52" r="46" fill="url(#moon)"/>
+        <path d="M780 28 A24 24 0 1 0 797 66 A18 18 0 1 1 780 28 Z" fill="#f7e5ab"/>
+        <circle cx="85" cy="34" r="1.4" fill="#efe4c8" opacity="0.85"/><circle cx="220" cy="56" r="1.2" fill="#efe4c8" opacity="0.65"/><circle cx="405" cy="28" r="1.5" fill="#efe4c8" opacity="0.85"/><circle cx="585" cy="54" r="1.1" fill="#efe4c8" opacity="0.6"/>
+        <path d="M36 156 Q48 76 57 40 Q66 76 78 156 Z" fill="#131c19"/><path d="M84 156 Q94 94 101 66 Q108 94 118 156 Z" fill="#18221e"/><path d="M162 156 Q171 102 177 78 Q183 102 192 156 Z" fill="#141d1a"/><path d="M685 156 Q696 86 704 54 Q712 86 723 156 Z" fill="#131c19"/><path d="M732 156 Q741 104 747 80 Q753 104 762 156 Z" fill="#17211d"/>
+        <rect x="0" y="150" width="880" height="22" fill="url(#meadow)"/>
+        <path d="M92 154 Q132 138 172 154 Z" fill="#5e4c3b"/><path d="M98 154 L98 112 Q106 102 114 112 L114 154 Z" fill="url(#stone)"/><path d="M156 154 L156 124 Q162 116 168 124 L168 154 Z" fill="#686158"/>
+        <path d="M214 154 Q256 136 298 154 Z" fill="#544435"/><path d="M222 154 L222 104 Q231 92 240 104 L240 154 Z" fill="url(#stone)"/><circle cx="231" cy="100" r="8" fill="#8d8477"/><path d="M282 154 L282 122 Q288 114 294 122 L294 154 Z" fill="#686158"/>
+        <path d="M645 154 Q686 139 727 154 Z" fill="#5d4b3b"/><path d="M652 154 L652 114 Q660 105 668 114 L668 154 Z" fill="url(#stone)"/>
+        <rect x="0" y="170" width="880" height="158" fill="url(#earth)" rx="8"/><rect x="0" y="170" width="880" height="10" fill="#624d39"/>
+        <path d="M332 162 L638 162 L624 298 L346 298 Z" fill="#120c08" stroke="#85694b" stroke-width="2.2"/>
+        <ellipse cx="485" cy="240" rx="134" ry="44" fill="url(#nur)"/><line x1="348" y1="216" x2="622" y2="216" stroke="#4f3e2e" stroke-width="1.8" stroke-dasharray="6,5"/>
+        <path d="M336 162 L336 108 Q347 93 358 108 L358 162 Z" fill="url(#stone)"/><path d="M612 162 L612 122 Q620 112 628 122 L628 162 Z" fill="#6b645b"/>
+        <g transform="translate(384, 236)">
+          <path d="M8 26 Q42 0 98 0 L172 2 Q204 4 218 26 Z" fill="#efe9dc"/>
+          <circle cx="34" cy="10" r="12" fill="#f7f2e8"/>
+          <path d="M48 6 L184 8" stroke="#bfb5a3" stroke-width="1.6"/>
+          <path d="M52 17 L202 18" stroke="#bfb5a3" stroke-width="1.6"/>
+        </g>
+        <text x="440" y="318" fill="#dfc26b" font-size="13" text-anchor="middle" letter-spacing="1">MEZARLIK SİLUETİ VE KABİR KESİTİ — "HER NEFİS ÖLÜMÜ TADACAKTIR"</text>
+      </svg>
+    </div>
+    <div class="card">
+      <svg class="hg-svg" viewBox="0 0 180 230" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+        <rect x="26" y="12" width="128" height="14" rx="5" fill="#d4af37"/><rect x="26" y="204" width="128" height="14" rx="5" fill="#d4af37"/>
+        <rect x="36" y="26" width="6" height="178" fill="#7c621d"/><rect x="138" y="26" width="6" height="178" fill="#7c621d"/>
+        <path d="M46 26 L134 26 C134 76 102 104 94 115 C102 126 134 154 134 204 L46 204 C46 154 78 126 86 115 C78 104 46 76 46 26 Z" fill="rgba(255,255,255,0.06)" stroke="#d4af37" stroke-width="2.5"/>
+        <clipPath id="topC"><path d="M49 29 L131 29 C131 75 100 101 90 112 C80 101 49 75 49 29 Z"/></clipPath>
+        <g clip-path="url(#topC)"><rect class="hg-top" x="48" y="40" width="84" height="74" fill="#e5c46b"/></g>
+        <line class="hg-stream" x1="90" y1="115" x2="90" y2="200" stroke="#e5c46b" stroke-width="2.6" stroke-dasharray="4,3"/>
+        <clipPath id="botC"><path d="M49 201 L131 201 C131 155 100 129 90 118 C80 129 49 155 49 201 Z"/></clipPath>
+        <g clip-path="url(#botC)"><rect class="hg-bot" x="48" y="136" width="84" height="66" fill="#e5c46b"/></g>
+      </svg>
+      <div class="hg-caption">Kum taneleri gibi dökülen ömür.</div>
+    </div>
+  </div>
+  <div class="player-card">
+    <div id="stage" class="stage-box">
+      <div id="badge" class="badge">Yükleniyor</div>
+      <div id="quoteText" class="quote-text"></div>
+      <div id="quoteSource" class="quote-source"></div>
+    </div>
+    <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
+    <div class="controls">
+      <div class="btn-group">
+        <button id="prevBtn" class="ctrl-btn">⏮ Önceki</button>
+        <button id="toggleBtn" class="ctrl-btn primary">⏸ Duraklat</button>
+        <button id="nextBtn" class="ctrl-btn">⏭ Sonraki</button>
+        <button id="shuffleBtn" class="ctrl-btn">🔀 Karıştır</button>
+      </div>
+      <div class="meta-row">
+        <div class="speed-box">
+          <span>Süre:</span>
+          <input id="speedRange" type="range" min="4" max="20" step="1" value="9" />
+          <span id="speedLabel">9 sn</span>
+        </div>
+        <div id="counter" class="counter">0 / 0</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function() {{
+      const quotes = {quotes_json};
+      const stage = document.getElementById("stage");
+      const badge = document.getElementById("badge");
+      const quoteText = document.getElementById("quoteText");
+      const quoteSource = document.getElementById("quoteSource");
+      const progressBar = document.getElementById("progressBar");
+      const counter = document.getElementById("counter");
+      const toggleBtn = document.getElementById("toggleBtn");
+      const prevBtn = document.getElementById("prevBtn");
+      const nextBtn = document.getElementById("nextBtn");
+      const shuffleBtn = document.getElementById("shuffleBtn");
+      const speedRange = document.getElementById("speedRange");
+      const speedLabel = document.getElementById("speedLabel");
+
+      let index = 0;
+      let playing = true;
+      let durationMs = Number(speedRange.value) * 1000;
+      let elapsedMs = 0;
+      let lastTick = performance.now();
+
+      function syncIframeHeight() {{
+        const h = Math.max(
+          document.documentElement.scrollHeight || 0,
+          document.body.scrollHeight || 0
+        );
+        window.parent.postMessage({{
+          isStreamlitMessage: true,
+          type: "streamlit:setFrameHeight",
+          height: Math.min(Math.max(h + 12, 420), 920)
+        }}, "*");
+      }}
+
+      function renderQuote(i) {{
+        if (!quotes.length) {{
+          badge.textContent = "Boş";
+          quoteText.textContent = "Veritabanında henüz kayıtlı içerik bulunmuyor.";
+          quoteSource.textContent = "Yazar panelinden yeni kayıt ekleyebilir veya varsayılan külliyatı yükleyebilirsiniz.";
+          counter.textContent = "0 / 0";
+          progressBar.style.width = "0%";
+          syncIframeHeight();
+          return;
+        }}
+        index = ((i % quotes.length) + quotes.length) % quotes.length;
+        const item = quotes[index];
+        stage.classList.add("fading");
+        setTimeout(() => {{
+          badge.textContent = item.kategori || "İçerik";
+          quoteText.textContent = item.metin || "";
+          quoteSource.textContent = item.kaynak || "";
+          counter.textContent = `${{index + 1}} / ${{quotes.length}}`;
+          stage.classList.remove("fading");
+          syncIframeHeight();
+        }}, 160);
+        elapsedMs = 0;
+        progressBar.style.width = "0%";
+      }}
+
+      toggleBtn.addEventListener("click", () => {{
+        playing = !playing;
+        toggleBtn.textContent = playing ? "⏸ Duraklat" : "▶ Devam Et";
+        lastTick = performance.now();
+      }});
+      prevBtn.addEventListener("click", () => renderQuote(index - 1));
+      nextBtn.addEventListener("click", () => renderQuote(index + 1));
+      shuffleBtn.addEventListener("click", () => {{
+        if (quotes.length <= 1) return;
+        let nextIdx = index;
+        while (nextIdx === index) nextIdx = Math.floor(Math.random() * quotes.length);
+        renderQuote(nextIdx);
+      }});
+      speedRange.addEventListener("input", () => {{
+        const sec = Number(speedRange.value);
+        speedLabel.textContent = `${{sec}} sn`;
+        durationMs = sec * 1000;
+        elapsedMs = 0;
+      }});
+
+      function loop(now) {{
+        const dt = now - lastTick;
+        lastTick = now;
+        if (playing && quotes.length > 0) {{
+          elapsedMs += dt;
+          const pct = Math.min(100, (elapsedMs / durationMs) * 100);
+          progressBar.style.width = `${{pct}}%`;
+          if (elapsedMs >= durationMs) renderQuote(index + 1);
+        }}
+        requestAnimationFrame(loop);
+      }}
+
+      renderQuote(0);
+      requestAnimationFrame(loop);
+      window.addEventListener("load", syncIframeHeight);
+      setTimeout(syncIframeHeight, 200);
+      if (window.ResizeObserver) new ResizeObserver(syncIframeHeight).observe(document.body);
+    }})();
+  </script>
+</body>
+</html>
+"""
+
+components.html(stage_html, height=580, scrolling=False)
+
+# ==========================================
+# YAZAR GİRİŞİ VE İÇERİK YÖNETİM PANELİ
+# ==========================================
+st.divider()
+with st.expander("✍️ Yazar Girişi ve İçerik Yönetim Paneli", expanded=st.session_state.is_author_authenticated):
+    now = time.time()
+    if not st.session_state.is_author_authenticated:
+        if now < st.session_state.lockout_until:
+            remaining = int(st.session_state.lockout_until - now) + 1
+            st.error(f"Çok fazla hatalı giriş denemesi. Lütfen {remaining} saniye sonra tekrar deneyin.")
+        else:
+            with st.form("author_login_form", clear_on_submit=False):
+                pwd = st.text_input("Yazar Şifresi", type="password")
+                if st.form_submit_button("Giriş Yap"):
+                    if pwd == AUTHOR_PASSWORD:
+                        st.session_state.is_author_authenticated = True
+                        st.session_state.failed_login_count = 0
+                        st.session_state.lockout_until = 0.0
+                        st.rerun()
+                    else:
+                        st.session_state.failed_login_count += 1
+                        if st.session_state.failed_login_count >= MAX_FAILED_ATTEMPTS:
+                            st.session_state.lockout_until = now + LOCKOUT_SECONDS
+                            st.session_state.failed_login_count = 0
+                            st.error(f"Hatalı şifre. {LOCKOUT_SECONDS} saniye kilitlendi.")
+                        else:
+                            left = MAX_FAILED_ATTEMPTS - st.session_state.failed_login_count
+                            st.error(f"Hatalı şifre. Kalan deneme hakkı: {left}")
+    else:
+        top1, top2 = st.columns([3, 1])
+        with top1:
+            st.success("Aktif Oturum: *Misafir Yazar*")
+        with top2:
+            if st.button("Çıkış Yap", use_container_width=True):
+                st.session_state.is_author_authenticated = False
+                st.session_state.editing_quote_id = None
+                st.session_state.confirm_wipe_all = False
+                st.rerun()
+
+        st.subheader("Yeni Metin / Dua / Ayet / Hadis / Veli Görüşü Yükle")
+        with st.form("add_item_form", clear_on_submit=True):
+            fc1, fc2 = st.columns([1, 2])
+            with fc1:
+                kat = st.selectbox("Kategori", CATEGORIES)
+            with fc2:
+                kaynak = st.text_input("Kaynak", placeholder="Örn: Dua Derlemesi (Yapay Zeka Destekli Derleme)")
+            metin = st.text_area("Cümle / Metin", height=110, placeholder="Döngüde cümle cümle görünecek metni yazınız...")
+            if st.form_submit_button("Veritabanına Ekle"):
+                if metin.strip() and kaynak.strip():
+                    add_quote(kat, metin, kaynak)
+                    st.success("Kayıt eklendi.")
+                    st.rerun()
+                else:
+                    st.warning("Metin ve kaynak alanları boş bırakılamaz.")
+
+        st.divider()
+        st.subheader("Veritabanını Tam Temizleme ve Yenileme")
+        dc1, dc2 = st.columns(2)
+        with dc1:
+            if st.button("🗑️ Veritabanındaki Tüm Bilgileri Sil", type="primary", use_container_width=True):
+                st.session_state.confirm_wipe_all = True
+        with dc2:
+            if st.button("🔄 Varsayılan Külliyatı Yükle", use_container_width=True):
+                restore_default_quotes()
+                st.session_state.editing_quote_id = None
+                st.session_state.confirm_wipe_all = False
+                st.success("Varsayılan içerikler yüklendi.")
+                st.rerun()
+
+        if st.session_state.confirm_wipe_all:
+            st.warning(
+                "Bu işlem tüm söz/içerik kayıtlarını kalıcı olarak siler "
+                "ve yeniden başlatmada varsayılanları geri yüklemez."
+            )
+            ok_c, no_c = st.columns(2)
+            with ok_c:
+                if st.button("✅ Evet, Hepsini Kalıcı Sil", type="primary", use_container_width=True):
+                    wipe_all_database_atomically()
+                    st.session_state.editing_quote_id = None
+                    st.session_state.confirm_wipe_all = False
+                    st.success("Veritabanındaki tüm bilgiler kalıcı olarak silindi.")
+                    st.rerun()
+            with no_c:
+                if st.button("Vazgeç", use_container_width=True):
+                    st.session_state.confirm_wipe_all = False
+                    st.rerun()
+
+        if quotes:
+            st.divider()
+            st.subheader(f"Kayıtlı İçerikler ({len(quotes)})")
+
+            if st.session_state.editing_quote_id is not None:
+                target = next((q for q in quotes if q[0] == st.session_state.editing_quote_id), None)
+                if target:
+                    eq_id, eq_kat, eq_metin, eq_kaynak = target
+                    st.markdown(f"*Kayıt #{eq_id} Güncelleniyor*")
+                    with st.form(f"edit_form_{eq_id}"):
+                        ec1, ec2 = st.columns([1, 2])
+                        with ec1:
+                            cat_index = CATEGORIES.index(eq_kat) if eq_kat in CATEGORIES else len(CATEGORIES) - 1
+                            e_kat = st.selectbox("Kategori", CATEGORIES, index=cat_index)
+                        with ec2:
+                            e_kaynak = st.text_input("Kaynak", value=eq_kaynak)
+                        e_metin = st.text_area("Cümle / Metin", value=eq_metin, height=100)
+                        ec_save, ec_cancel = st.columns(2)
+                        with ec_save:
+                            save_clicked = st.form_submit_button("💾 Güncellemeyi Kaydet", use_container_width=True)
+                        with ec_cancel:
+                            cancel_clicked = st.form_submit_button("İptal", use_container_width=True)
+
+                        if save_clicked:
+                            if e_metin.strip() and e_kaynak.strip():
+                                update_quote(eq_id, e_kat, e_metin, e_kaynak)
+                                st.session_state.editing_quote_id = None
+                                st.success(f"Kayıt #{eq_id} güncellendi.")
+                                st.rerun()
+                            else:
+                                st.warning("Metin ve kaynak alanları boş bırakılamaz.")
+                        if cancel_clicked:
+                            st.session_state.editing_quote_id = None
+                            st.rerun()
+
+            for q_id, q_kat, q_metin, q_kaynak in quotes:
+                with st.container():
+                    st.markdown(
+                        f'<div class="quote-card"><em>[{html.escape(q_kat)}]</em> “{html.escape(q_metin)}” — {html.escape(q_kaynak)}</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown('<div class="quote-actions">', unsafe_allow_html=True)
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        if st.button("Güncelle", key=f"qupd_{q_id}", use_container_width=True):
+                            st.session_state.editing_quote_id = q_id
+                            st.rerun()
+                    with b2:
+                        if st.button("Sil", key=f"qdel_{q_id}", use_container_width=True):
+                            delete_quote(q_id)
+                            if st.session_state.editing_quote_id == q_id:
+                                st.session_state.editing_quote_id = None
+                            st.rerun()
+                    st.markdown("</div>", unsafe_allow_html=True)
+
+# ==========================================
+# KAYNAK VE HUKUKİ BİLGİLENDİRME
+# ==========================================
+st.markdown(
+    f"""
+<div class="legal-box">
+    <div class="legal-title">⚖️ Kaynak ve Hukuki Bilgilendirme</div>
+    {html.escape(LEGAL_TEXT)}
+</div>
+""",
+    unsafe_allow_html=True,
+)

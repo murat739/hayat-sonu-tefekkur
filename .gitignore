@@ -1,0 +1,107 @@
+# ==============================================================================
+# 1. VERİTABANLARI, WAL/SHM/JOURNAL KALINTILARI VE YEDEK DOSYALARI
+# ==============================================================================
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.db-mj
+*.db.old
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+backups/
+*.bak
+*.backup
+*.dump
+*.sql.gz
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# ==============================================================================
+# 2. GİZLİ ANAHTARLAR, ŞİFRELER VE ORTAM DEĞİŞKENLERİ
+# ==============================================================================
+.env
+.env.*
+!.env.example
+**/.streamlit/secrets.toml
+secrets.toml
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.keystore
+credentials.json
+service_account*.json
+
+# ==============================================================================
+# 3. PYTHON, SANAL ORTAMLAR VE ÖNBELLEKLER
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+.venv/
+venv/
+env/
+ENV/
+.conda/
+
+# ==============================================================================
+# 4. STREAMLIT, IDE VE İŞLETİM SİSTEMİ ÇIKTILARI
+# ==============================================================================
+.streamlit/logs/
+.streamlit/cache/
+*.log
+logs/
+
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ==============================================================================
+# 5. MASAÜSTÜ / MOBİL PAKETLEME VE YEREL BAŞLATICILAR
+# ==============================================================================
+build/
+dist/
+*.spec
+*.exe
+*.msi
+*.apk
+*.aab
+*.ipa
+baslat.bat
+start.sh
+
+# ==============================================================================
+# 6. GEÇİCİ MEDYA, OCR, CAD/GIS VE YÜKLENEN ÇIKTILAR
+# ==============================================================================
+temp/
+tmp/
+uploads/
+exports/
+output/
+*.tmp
+*.temp
+*.orig
+*.pyc_bak
