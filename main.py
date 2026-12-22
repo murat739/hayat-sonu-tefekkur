@@ -3,6 +3,7 @@ import html
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import time
 import streamlit as st
@@ -28,7 +29,7 @@ def get_author_password() -> str:
             return str(st.secrets["AUTHOR_PASSWORD"])
     except Exception:
         pass
-    return os.environ.get("AUTHOR_PASSWORD", "fika6002.")
+    return os.environ.get("AUTHOR_PASSWORD", "1234")
 
 
 AUTHOR_PASSWORD = get_author_password()
@@ -48,37 +49,37 @@ DEFAULT_QUOTES = [
     (
         "Ayet-i Kerime",
         "Her nefis ölümü tadacaktır; sonra mutlaka bize döndürüleceksiniz.",
-        "Ankebût Suresi, 57. Ayet (Yapay Zeka Destekli Derleme)",
+        "Ankebût Suresi, 57. Ayet",
     ),
     (
         "Ayet-i Kerime",
         "O ki, hanginizin daha güzel davranışlarda bulunacağını sınamak için ölümü ve hayatı yaratmıştır.",
-        "Mülk Suresi, 2. Ayet (Yapay Zeka Destekli Derleme)",
+        "Mülk Suresi, 2. Ayet",
     ),
     (
         "Hadis-i Şerif",
         "Lezzetleri kökünden kesip yok eden ölümü çokça anınız.",
-        "Tirmizî, Zühd, 4 (Yapay Zeka Destekli Derleme)",
+        "Tirmizî, Zühd, 4",
     ),
     (
         "Hadis-i Şerif",
         "Kabir, ya cennet bahçelerinden bir bahçe yahut cehennem çukurlarından bir çukurdur.",
-        "Tirmizî, Kıyâmet, 26 (Yapay Zeka Destekli Derleme)",
+        "Tirmizî, Kıyâmet, 26",
     ),
     (
         "Veli Görüşü",
         "Ölüm bir yokluk ve sönüş değil; bir âlemden diğerine, darlıktan genişliğe ve asıl vatana intikaldir.",
-        "Muhyiddin İbnü'l-Arabî Hz. Atfı (Yapay Zeka Destekli Derleme)",
+        "Muhyiddin İbnü'l-Arabî Hz. Atfı",
     ),
     (
         "Veli Görüşü",
         "Ölüm idam değil, hiçlik değil, fena değil; belki tebdil-i mekan, vazife-i hayattan terhis ve dostlara kavuşma köprüsüdür.",
-        "Bediüzzaman Said Nursî Hz. Atfı (Yapay Zeka Destekli Derleme)",
+        "Bediüzzaman Said Nursî Hz. Atfı",
     ),
     (
         "Dua Metni",
         "Allah'ım, kabir azabından, cehennem azabından, hayat ve ölüm fitnesinden sana sığınırım; akıbetimizi hayır eyle.",
-        "Me'sûr Dua Derlemesi (Yapay Zeka Destekli Derleme)",
+        "Me'sûr Dua Derlemesi",
     ),
 ]
 
@@ -168,12 +169,13 @@ def get_all_quotes() -> list[tuple[int, str, str, str]]:
 
 
 def add_quote(kategori: str, metin: str, kaynak: str) -> None:
+    kaynak_temiz = kaynak.strip() or "Özel Derleme"
     with closing(get_conn()) as conn:
         conn.execute("BEGIN IMMEDIATE;")
         try:
             conn.execute(
                 "INSERT INTO sozler (kategori, metin, kaynak) VALUES (?, ?, ?)",
-                (kategori.strip(), metin.strip(), kaynak.strip()),
+                (kategori.strip(), metin.strip(), kaynak_temiz),
             )
             conn.execute(
                 """
@@ -193,7 +195,7 @@ def update_quote(quote_id: int, kategori: str, metin: str, kaynak: str) -> None:
         try:
             conn.execute(
                 "UPDATE sozler SET kategori = ?, metin = ?, kaynak = ? WHERE id = ?",
-                (kategori.strip(), metin.strip(), kaynak.strip(), int(quote_id)),
+                (kategori.strip(), metin.strip(), kaynak.strip() or "Özel Derleme", int(quote_id)),
             )
             conn.execute("COMMIT;")
         except Exception:
@@ -262,25 +264,29 @@ def restore_default_quotes() -> None:
             raise
 
 
+def split_long_text_to_sentences(text: str) -> list[str]:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+    protected = re.sub(r"\b(Hz|Sf|Kr|Dr|Prof|MÖ|MS)\.", r"\1<DOT>", cleaned)
+    parts = re.split(r"(?<=[.!?…:;])\s+", protected)
+    return [p.replace("<DOT>", ".").strip() for p in parts if p.strip()]
+
+
 init_db()
 if "initialized_once" not in st.session_state:
     seed_default_quotes_if_empty()
     st.session_state.initialized_once = True
 
-if "is_author_authenticated" not in st.session_state:
-    st.session_state.is_author_authenticated = False
-
-if "editing_quote_id" not in st.session_state:
-    st.session_state.editing_quote_id = None
-
-if "failed_login_count" not in st.session_state:
-    st.session_state.failed_login_count = 0
-
-if "lockout_until" not in st.session_state:
-    st.session_state.lockout_until = 0.0
-
-if "confirm_wipe_all" not in st.session_state:
-    st.session_state.confirm_wipe_all = False
+for key, default in {
+    "is_author_authenticated": False,
+    "editing_quote_id": None,
+    "failed_login_count": 0,
+    "lockout_until": 0.0,
+    "confirm_wipe_all": False,
+}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
 
 # ==========================================
 # GENEL KOPYALAMA ENGELİ, YUMUŞAK TEMA VE SİYAH YAPIŞTIRMA
@@ -296,17 +302,25 @@ st.markdown(
         height: 0 !important;
         background: transparent !important;
     }
-
-    html, body, .stApp, [data-testid="stAppViewContainer"] {
-        background: linear-gradient(180deg, #f5f1e8 0%, #eae3d4 100%) !important;
-        color: #1f242b !important;
+    html, body, .stApp, [data-testid="stAppViewContainer"],
+    .quote-card, .legal-box, .stMarkdown, [data-testid="stMarkdownContainer"] {
+        background: linear-gradient(180deg, #f5f1e8 0%, #eae3d4 100%);
+        color: #1f242b;
         font-family: Georgia, 'Times New Roman', serif;
         -webkit-user-select: none !important;
+        -moz-user-select: none !important;
+        -ms-user-select: none !important;
         user-select: none !important;
         -webkit-touch-callout: none !important;
+    }
+    html, body, .stApp, [data-testid="stAppViewContainer"] {
+        background: linear-gradient(180deg, #f5f1e8 0%, #eae3d4 100%) !important;
         overflow-x: hidden !important;
     }
-
+    ::selection {
+        background: transparent !important;
+        color: inherit !important;
+    }
     .block-container {
         padding-top: 0.45rem !important;
         padding-bottom: 1.5rem !important;
@@ -316,8 +330,6 @@ st.markdown(
         width: 100% !important;
         margin: 0 auto !important;
     }
-
-    /* Word'den yapıştırılan veya yazılan tüm metin alanlarını net SİYAH yap */
     textarea,
     input,
     [data-baseweb="textarea"] textarea,
@@ -331,16 +343,14 @@ st.markdown(
         user-select: text !important;
         -webkit-touch-callout: default !important;
     }
-
     textarea,
     input[type="text"],
     input[type="password"] {
         font-size: 16px !important;
-        line-height: 1.5 !important;
+        line-height: 1.55 !important;
         border-radius: 10px !important;
         border: 1px solid rgba(138, 108, 36, 0.45) !important;
     }
-
     .stExpander,
     [data-testid="stExpander"] details,
     [data-testid="stExpander"] summary {
@@ -349,7 +359,6 @@ st.markdown(
         border-color: rgba(138, 108, 36, 0.32) !important;
         border-radius: 12px !important;
     }
-
     .stButton > button,
     .stFormSubmitButton > button {
         width: 100% !important;
@@ -360,21 +369,18 @@ st.markdown(
         color: #1f242b !important;
         border: 1px solid rgba(138, 108, 36, 0.38) !important;
     }
-
     .stButton > button[kind="primary"],
     .stFormSubmitButton > button[kind="primary"] {
         background-color: #9a7422 !important;
         color: #fffdf7 !important;
         border: none !important;
     }
-
     [data-testid="stHorizontalBlock"] {
         flex-wrap: wrap !important;
         gap: 0.4rem !important;
     }
-
     .quote-card {
-        background: #fcfaf5;
+        background: #fcfaf5 !important;
         border: 1px solid rgba(138, 108, 36, 0.28);
         border-radius: 12px;
         padding: 0.7rem 0.8rem;
@@ -385,9 +391,8 @@ st.markdown(
         line-height: 1.45;
         word-break: break-word;
     }
-
     .legal-box {
-        background: #f8f4eb;
+        background: #f8f4eb !important;
         border: 1px solid rgba(138, 108, 36, 0.35);
         border-left: 4px solid #9a7422;
         border-radius: 12px;
@@ -404,7 +409,6 @@ st.markdown(
         font-weight: 700;
         margin-bottom: 0.35rem;
     }
-
     @media (max-width: 640px) {
         [data-testid="stHorizontalBlock"] > [data-testid="column"] {
             flex: 1 1 100% !important;
@@ -430,20 +434,37 @@ st.markdown(
             e.preventDefault();
             return false;
         };
-        document.addEventListener('contextmenu', block, true);
-        document.addEventListener('copy', block, true);
-        document.addEventListener('cut', block, true);
+        ['contextmenu', 'selectstart', 'copy', 'cut', 'dragstart'].forEach((ev) => {
+            document.addEventListener(ev, block, true);
+        });
         document.addEventListener('paste', (e) => {
             if (!isEditable(e.target)) {
                 e.preventDefault();
                 return false;
             }
             const target = e.target;
+            if (e.clipboardData && target.tagName && target.tagName.toUpperCase() === 'TEXTAREA') {
+                const plain = e.clipboardData.getData('text/plain');
+                if (plain) {
+                    e.preventDefault();
+                    const start = target.selectionStart ?? target.value.length;
+                    const end = target.selectionEnd ?? target.value.length;
+                    target.value = target.value.slice(0, start) + plain + target.value.slice(end);
+                    target.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            }
             target.style.setProperty('color', '#000000', 'important');
             target.style.setProperty('-webkit-text-fill-color', '#000000', 'important');
             target.style.setProperty('background-color', '#ffffff', 'important');
         }, true);
-        document.addEventListener('dragstart', block, true);
+        document.addEventListener('mouseup', () => {
+            const active = document.activeElement;
+            if (isEditable(active)) return;
+            if (window.getSelection) {
+                const sel = window.getSelection();
+                if (sel && sel.removeAllRanges) sel.removeAllRanges();
+            }
+        });
         document.addEventListener('keydown', (e) => {
             if (isEditable(e.target)) return;
             if ((e.ctrlKey || e.metaKey) && ['c','x','v','a','s','u','p'].includes(e.key.toLowerCase())) {
@@ -451,6 +472,7 @@ st.markdown(
                 return false;
             }
         }, true);
+        window.addEventListener('beforeprint', (e) => e.preventDefault());
     })();
 </script>
 """,
@@ -475,7 +497,7 @@ st.markdown(
 )
 
 # ==========================================
-# İNTERAKTİF SAHNE
+# İNTERAKTİF SAHNE (KAYIT / CÜMLE / KELİME KAYAR YAZI)
 # ==========================================
 quotes = get_all_quotes()
 payload = [{"kategori": k, "metin": m, "kaynak": s} for _, k, m, s in quotes]
@@ -488,7 +510,14 @@ stage_html = f"""
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
-  * {{ box-sizing: border-box; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; }}
+  *, *::before, *::after {{
+    box-sizing: border-box;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -moz-user-select: none !important;
+    -webkit-touch-callout: none !important;
+  }}
+  ::selection {{ background: transparent !important; color: inherit !important; }}
   body {{ margin: 0; padding: 2px; background: transparent; color: #1f242b; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }}
   .top-grid {{ display: grid; grid-template-columns: 2.35fr 1fr; gap: 10px; align-items: stretch; }}
   .card {{ background: linear-gradient(160deg, #fcfaf5 0%, #f1ebe0 100%); border: 1px solid rgba(138,108,36,0.32); border-radius: 14px; padding: 8px; box-shadow: 0 8px 24px rgba(31,36,43,0.08); display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; overflow: hidden; }}
@@ -502,11 +531,15 @@ stage_html = f"""
   @keyframes fillBot {{ 0% {{ transform: scaleY(0.06); }} 90% {{ transform: scaleY(1); }} 100% {{ transform: scaleY(1); }} }}
   @keyframes pulse {{ 0%, 100% {{ opacity: 0.35; }} 50% {{ opacity: 1; }} }}
   .player-card {{ margin-top: 10px; background: linear-gradient(145deg, #fcfaf5 0%, #f0e9dc 100%); border: 1px solid rgba(138,108,36,0.36); border-radius: 16px; padding: clamp(12px, 3vw, 22px); box-shadow: 0 10px 28px rgba(31,36,43,0.09); width: 100%; }}
-  .stage-box {{ min-height: 150px; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4px; transition: opacity 0.35s ease, transform 0.35s ease; }}
+  .mode-bar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 0.8rem; color: #525862; }}
+  .mode-bar select {{ padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(138,108,36,0.45); background: #fffdf7; color: #1f242b; font-size: 0.82rem; }}
+  .stage-box {{ min-height: 140px; max-height: 240px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 6px; position: relative; transition: opacity 0.3s ease, transform 0.3s ease; }}
   .stage-box.fading {{ opacity: 0; transform: translateY(8px); }}
   .badge {{ display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: clamp(0.66rem, 2.1vw, 0.76rem); font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; color: #fffdf7; background: linear-gradient(90deg, #9a7422, #be9438); margin-bottom: 8px; flex-shrink: 0; }}
-  .quote-text {{ font-family: Georgia, 'Times New Roman', serif; font-size: clamp(1.05rem, 4.1vw, 1.85rem); line-height: 1.48; color: #1b2026; width: 100%; margin-bottom: 8px; word-break: break-word; }}
-  .quote-source {{ font-size: clamp(0.76rem, 2.5vw, 0.94rem); color: #6b5320; font-style: italic; line-height: 1.35; }}
+  .marquee-viewport {{ width: 100%; overflow: hidden; white-space: nowrap; position: relative; display: flex; align-items: center; min-height: 64px; }}
+  .marquee-track {{ display: inline-block; font-family: Georgia, 'Times New Roman', serif; font-size: clamp(1.15rem, 4.2vw, 1.9rem); line-height: 1.4; color: #1b2026; will-change: transform; }}
+  .quote-text {{ font-family: Georgia, 'Times New Roman', serif; font-size: clamp(1.05rem, 4.1vw, 1.85rem); line-height: 1.48; color: #1b2026; width: 100%; margin-bottom: 8px; word-break: break-word; overflow-y: auto; max-height: 150px; }}
+  .quote-source {{ font-size: clamp(0.76rem, 2.5vw, 0.94rem); color: #6b5320; font-style: italic; line-height: 1.35; margin-top: 6px; }}
   .progress-wrap {{ width: 100%; height: 5px; background: rgba(31,36,43,0.12); border-radius: 999px; overflow: hidden; margin: 10px 0; }}
   .progress-bar {{ height: 100%; width: 0%; background: linear-gradient(90deg, #9a7422, #cfa648); transition: width 0.1s linear; }}
   .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }}
@@ -531,7 +564,7 @@ stage_html = f"""
   }}
 </style>
 </head>
-<body oncontextmenu="return false;" oncopy="return false;" oncut="return false;" onpaste="return false;" ondragstart="return false;">
+<body oncontextmenu="return false;" onselectstart="return false;" oncopy="return false;" oncut="return false;" onpaste="return false;" ondragstart="return false;">
   <div class="top-grid">
     <div class="card">
       <svg class="grave-svg" viewBox="0 0 880 328" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
@@ -579,9 +612,28 @@ stage_html = f"""
     </div>
   </div>
   <div class="player-card">
+    <div class="mode-bar">
+      <div>
+        <label for="tokenMode">Akış Modu: </label>
+        <select id="tokenMode">
+          <option value="record">Kayıt Döngüsü</option>
+          <option value="sentence" selected>Cümle Cümle</option>
+          <option value="word">Kelime Kelime</option>
+        </select>
+        <label for="styleMode" style="margin-left:6px;">Görünüm: </label>
+        <select id="styleMode">
+          <option value="marquee" selected>Kayan Şerit</option>
+          <option value="static">Sabit Sahne</option>
+        </select>
+      </div>
+      <div id="chunkInfo"></div>
+    </div>
     <div id="stage" class="stage-box">
       <div id="badge" class="badge">Yükleniyor</div>
-      <div id="quoteText" class="quote-text"></div>
+      <div id="marqueeWrap" class="marquee-viewport">
+        <div id="marqueeTrack" class="marquee-track"></div>
+      </div>
+      <div id="quoteText" class="quote-text" style="display:none;"></div>
       <div id="quoteSource" class="quote-source"></div>
     </div>
     <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
@@ -594,7 +646,7 @@ stage_html = f"""
       </div>
       <div class="meta-row">
         <div class="speed-box">
-          <span>Süre:</span>
+          <span>Süre / Hız:</span>
           <input id="speedRange" type="range" min="4" max="20" step="1" value="9" />
           <span id="speedLabel">9 sn</span>
         </div>
@@ -604,61 +656,140 @@ stage_html = f"""
   </div>
   <script>
     (function() {{
+      const blockEvt = (e) => {{ e.preventDefault(); return false; }};
+      ['contextmenu', 'selectstart', 'copy', 'cut', 'dragstart'].forEach((ev) => {{
+        document.addEventListener(ev, blockEvt, true);
+      }});
+      document.addEventListener('mouseup', () => {{
+        if (window.getSelection) {{
+          const sel = window.getSelection();
+          if (sel && sel.removeAllRanges) sel.removeAllRanges();
+        }}
+      }});
+
       const quotes = {quotes_json};
       const stage = document.getElementById("stage");
       const badge = document.getElementById("badge");
+      const marqueeWrap = document.getElementById("marqueeWrap");
+      const marqueeTrack = document.getElementById("marqueeTrack");
       const quoteText = document.getElementById("quoteText");
       const quoteSource = document.getElementById("quoteSource");
       const progressBar = document.getElementById("progressBar");
       const counter = document.getElementById("counter");
+      const chunkInfo = document.getElementById("chunkInfo");
       const toggleBtn = document.getElementById("toggleBtn");
       const prevBtn = document.getElementById("prevBtn");
       const nextBtn = document.getElementById("nextBtn");
       const shuffleBtn = document.getElementById("shuffleBtn");
       const speedRange = document.getElementById("speedRange");
       const speedLabel = document.getElementById("speedLabel");
+      const tokenMode = document.getElementById("tokenMode");
+      const styleMode = document.getElementById("styleMode");
 
-      let index = 0;
+      let qIdx = 0;
+      let chunks = [];
+      let cIdx = 0;
       let playing = true;
       let durationMs = Number(speedRange.value) * 1000;
       let elapsedMs = 0;
+      let marqueeX = 0;
       let lastTick = performance.now();
 
+      function tokenize(text, mode) {{
+        const clean = (text || "").replace(/\\s+/g, " ").trim();
+        if (!clean) return [];
+        if (mode === "record") return [clean];
+        if (mode === "word") return clean.split(" ");
+        const protectedText = clean.replace(/\\b(Hz|Sf|Kr|Dr|Prof|MÖ|MS)\\./g, "$1<DOT>");
+        const parts = protectedText.split(/(?<=[.!?…:;])\\s+/).map(s => s.replace(/<DOT>/g, ".").trim()).filter(Boolean);
+        return parts.length ? parts : [clean];
+      }}
+
       function syncIframeHeight() {{
-        const h = Math.max(
-          document.documentElement.scrollHeight || 0,
-          document.body.scrollHeight || 0
-        );
+        const h = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
         window.parent.postMessage({{
           isStreamlitMessage: true,
           type: "streamlit:setFrameHeight",
-          height: Math.min(Math.max(h + 12, 420), 920)
+          height: Math.min(Math.max(h + 12, 430), 940)
         }}, "*");
       }}
 
-      function renderQuote(i) {{
+      function prepareMarquee() {{
+        const vw = marqueeWrap.clientWidth || 560;
+        marqueeX = vw;
+        marqueeTrack.style.transform = `translateX(${{marqueeX}}px)`;
+      }}
+
+      function renderCurrent(resetAnim = true) {{
         if (!quotes.length) {{
           badge.textContent = "Boş";
+          marqueeWrap.style.display = "none";
+          quoteText.style.display = "block";
           quoteText.textContent = "Veritabanında henüz kayıtlı içerik bulunmuyor.";
           quoteSource.textContent = "Yazar panelinden yeni kayıt ekleyebilir veya varsayılan külliyatı yükleyebilirsiniz.";
           counter.textContent = "0 / 0";
+          chunkInfo.textContent = "";
           progressBar.style.width = "0%";
           syncIframeHeight();
           return;
         }}
-        index = ((i % quotes.length) + quotes.length) % quotes.length;
-        const item = quotes[index];
-        stage.classList.add("fading");
-        setTimeout(() => {{
+        qIdx = ((qIdx % quotes.length) + quotes.length) % quotes.length;
+        const item = quotes[qIdx];
+        chunks = tokenize(item.metin, tokenMode.value);
+        if (!chunks.length) chunks = [""];
+        cIdx = ((cIdx % chunks.length) + chunks.length) % chunks.length;
+        const currentChunk = chunks[cIdx];
+
+        const applyText = () => {{
           badge.textContent = item.kategori || "İçerik";
-          quoteText.textContent = item.metin || "";
           quoteSource.textContent = item.kaynak || "";
-          counter.textContent = `${{index + 1}} / ${{quotes.length}}`;
-          stage.classList.remove("fading");
+          counter.textContent = `${{qIdx + 1}} / ${{quotes.length}}`;
+          chunkInfo.textContent = tokenMode.value === "record"
+            ? `${{item.metin.length}} kar.`
+            : `Parça ${{cIdx + 1}} / ${{chunks.length}}`;
+
+          if (styleMode.value === "marquee") {{
+            marqueeWrap.style.display = "flex";
+            quoteText.style.display = "none";
+            marqueeTrack.style.fontSize = tokenMode.value === "word" ? "2.1rem" : "1.35rem";
+            marqueeTrack.textContent = currentChunk;
+            prepareMarquee();
+          }} else {{
+            marqueeWrap.style.display = "none";
+            quoteText.style.display = "block";
+            quoteText.style.fontSize = tokenMode.value === "word" ? "2.2rem" : "";
+            quoteText.textContent = currentChunk;
+          }}
           syncIframeHeight();
-        }}, 160);
+        }};
+
+        if (resetAnim) {{
+          stage.classList.add("fading");
+          setTimeout(() => {{
+            applyText();
+            stage.classList.remove("fading");
+          }}, 130);
+        }} else {{
+          applyText();
+        }}
         elapsedMs = 0;
         progressBar.style.width = "0%";
+      }}
+
+      function advanceChunk(dir = 1) {{
+        if (!quotes.length) return;
+        const nextC = cIdx + dir;
+        if (nextC >= 0 && nextC < chunks.length) {{
+          cIdx = nextC;
+        }} else if (dir > 0) {{
+          cIdx = 0;
+          qIdx = (qIdx + 1) % quotes.length;
+        }} else {{
+          qIdx = (qIdx - 1 + quotes.length) % quotes.length;
+          const prevChunks = tokenize(quotes[qIdx].metin, tokenMode.value);
+          cIdx = Math.max(prevChunks.length - 1, 0);
+        }}
+        renderCurrent(true);
       }}
 
       toggleBtn.addEventListener("click", () => {{
@@ -666,13 +797,15 @@ stage_html = f"""
         toggleBtn.textContent = playing ? "⏸ Duraklat" : "▶ Devam Et";
         lastTick = performance.now();
       }});
-      prevBtn.addEventListener("click", () => renderQuote(index - 1));
-      nextBtn.addEventListener("click", () => renderQuote(index + 1));
+      prevBtn.addEventListener("click", () => advanceChunk(-1));
+      nextBtn.addEventListener("click", () => advanceChunk(1));
       shuffleBtn.addEventListener("click", () => {{
         if (quotes.length <= 1) return;
-        let nextIdx = index;
-        while (nextIdx === index) nextIdx = Math.floor(Math.random() * quotes.length);
-        renderQuote(nextIdx);
+        let nextIdx = qIdx;
+        while (nextIdx === qIdx) nextIdx = Math.floor(Math.random() * quotes.length);
+        qIdx = nextIdx;
+        cIdx = 0;
+        renderCurrent(true);
       }});
       speedRange.addEventListener("input", () => {{
         const sec = Number(speedRange.value);
@@ -680,20 +813,34 @@ stage_html = f"""
         durationMs = sec * 1000;
         elapsedMs = 0;
       }});
+      tokenMode.addEventListener("change", () => {{ cIdx = 0; renderCurrent(true); }});
+      styleMode.addEventListener("change", () => {{ renderCurrent(true); }});
 
       function loop(now) {{
-        const dt = now - lastTick;
+        const dt = Math.min(now - lastTick, 120);
         lastTick = now;
         if (playing && quotes.length > 0) {{
-          elapsedMs += dt;
-          const pct = Math.min(100, (elapsedMs / durationMs) * 100);
-          progressBar.style.width = `${{pct}}%`;
-          if (elapsedMs >= durationMs) renderQuote(index + 1);
+          if (styleMode.value === "marquee") {{
+            const speedPx = (21 - Number(speedRange.value)) * 22;
+            marqueeX -= (speedPx * dt) / 1000;
+            marqueeTrack.style.transform = `translateX(${{marqueeX}}px)`;
+            const textW = marqueeTrack.scrollWidth || 220;
+            const pct = Math.min(100, Math.max(0, ((marqueeWrap.clientWidth - marqueeX) / (marqueeWrap.clientWidth + textW)) * 100));
+            progressBar.style.width = `${{pct}}%`;
+            if (marqueeX < -textW - 24) {{
+              advanceChunk(1);
+            }}
+          }} else {{
+            elapsedMs += dt;
+            const pct = Math.min(100, (elapsedMs / durationMs) * 100);
+            progressBar.style.width = `${{pct}}%`;
+            if (elapsedMs >= durationMs) advanceChunk(1);
+          }}
         }}
         requestAnimationFrame(loop);
       }}
 
-      renderQuote(0);
+      renderCurrent(false);
       requestAnimationFrame(loop);
       window.addEventListener("load", syncIframeHeight);
       setTimeout(syncIframeHeight, 200);
@@ -704,7 +851,7 @@ stage_html = f"""
 </html>
 """
 
-components.html(stage_html, height=580, scrolling=False)
+components.html(stage_html, height=620, scrolling=False)
 
 # ==========================================
 # YAZAR GİRİŞİ VE İÇERİK YÖNETİM PANELİ
@@ -745,21 +892,36 @@ with st.expander("✍️ Yazar Girişi ve İçerik Yönetim Paneli", expanded=st
                 st.session_state.confirm_wipe_all = False
                 st.rerun()
 
-        st.subheader("Yeni Metin / Dua / Ayet / Hadis / Veli Görüşü Yükle")
+        st.subheader("Yeni Metin / Uzun Dua / Hikmetli Söz Yükle")
         with st.form("add_item_form", clear_on_submit=True):
             fc1, fc2 = st.columns([1, 2])
             with fc1:
-                kat = st.selectbox("Kategori", CATEGORIES)
+                kat = st.selectbox("Kategori", CATEGORIES, index=CATEGORIES.index("Dua Metni"))
             with fc2:
-                kaynak = st.text_input("Kaynak", placeholder="Örn: Dua Derlemesi (Yapay Zeka Destekli Derleme)")
-            metin = st.text_area("Cümle / Metin", height=110, placeholder="Döngüde cümle cümle görünecek metni yazınız...")
+                kaynak = st.text_input("Kaynak", placeholder="Örn: Cevşen / Me'sûr Dua")
+            metin = st.text_area(
+                "Uzun Dua / Hikmetli Söz (Büyük Kapasiteli Yapıştırma Alanı)",
+                height=360,
+                placeholder="Ne kadar uzun olursa olsun dua, münacat veya hikmetli sözü buraya kopyalayıp yapıştırın...",
+            )
+            split_on_save = st.checkbox(
+                "Kaydederken uzun metni cümlelere bölüp ayrı kayıtlar hâlinde ekle",
+                value=False,
+            )
             if st.form_submit_button("Veritabanına Ekle"):
-                if metin.strip() and kaynak.strip():
-                    add_quote(kat, metin, kaynak)
-                    st.success("Kayıt eklendi.")
+                if metin.strip():
+                    if split_on_save:
+                        parts = split_long_text_to_sentences(metin)
+                        base_src = kaynak.strip() or "Özel Derleme"
+                        for idx, part in enumerate(parts, start=1):
+                            add_quote(kat, part, f"{base_src} ({idx}/{len(parts)})")
+                        st.success(f"{len(parts)} cümle kayıt eklendi.")
+                    else:
+                        add_quote(kat, metin, kaynak)
+                        st.success("Kayıt eklendi.")
                     st.rerun()
                 else:
-                    st.warning("Metin ve kaynak alanları boş bırakılamaz.")
+                    st.warning("Metin alanı boş bırakılamaz.")
 
         st.divider()
         st.subheader("Veritabanını Tam Temizleme ve Yenileme")
@@ -809,7 +971,7 @@ with st.expander("✍️ Yazar Girişi ve İçerik Yönetim Paneli", expanded=st
                             e_kat = st.selectbox("Kategori", CATEGORIES, index=cat_index)
                         with ec2:
                             e_kaynak = st.text_input("Kaynak", value=eq_kaynak)
-                        e_metin = st.text_area("Cümle / Metin", value=eq_metin, height=100)
+                        e_metin = st.text_area("Cümle / Metin", value=eq_metin, height=220)
                         ec_save, ec_cancel = st.columns(2)
                         with ec_save:
                             save_clicked = st.form_submit_button("💾 Güncellemeyi Kaydet", use_container_width=True)
@@ -817,21 +979,22 @@ with st.expander("✍️ Yazar Girişi ve İçerik Yönetim Paneli", expanded=st
                             cancel_clicked = st.form_submit_button("İptal", use_container_width=True)
 
                         if save_clicked:
-                            if e_metin.strip() and e_kaynak.strip():
+                            if e_metin.strip():
                                 update_quote(eq_id, e_kat, e_metin, e_kaynak)
                                 st.session_state.editing_quote_id = None
                                 st.success(f"Kayıt #{eq_id} güncellendi.")
                                 st.rerun()
                             else:
-                                st.warning("Metin ve kaynak alanları boş bırakılamaz.")
+                                st.warning("Metin alanı boş bırakılamaz.")
                         if cancel_clicked:
                             st.session_state.editing_quote_id = None
                             st.rerun()
 
             for q_id, q_kat, q_metin, q_kaynak in quotes:
                 with st.container():
+                    preview = q_metin if len(q_metin) <= 320 else q_metin[:320] + "..."
                     st.markdown(
-                        f'<div class="quote-card"><em>[{html.escape(q_kat)}]</em> “{html.escape(q_metin)}” — {html.escape(q_kaynak)}</div>',
+                        f'<div class="quote-card"><em>[{html.escape(q_kat)}]</em> “{html.escape(preview)}” — {html.escape(q_kaynak)}</div>',
                         unsafe_allow_html=True,
                     )
                     st.markdown('<div class="quote-actions">', unsafe_allow_html=True)
