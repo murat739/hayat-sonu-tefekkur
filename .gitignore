@@ -1,6 +1,90 @@
-﻿.venv/
+# ==============================================================================
+# 1. PYTHON DERLEME, SANAL ORTAMLAR & ÖNBELLEKLER
+# ==============================================================================
 __pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+*.spec
+*.manifest
+
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ==============================================================================
+# 2. STREAMLIT GİZLİ AYARLAR & ORTAM DEĞİŞKENLERİ
+# ==============================================================================
+# AUTHOR_PASSWORD gibi gizli değerler GitHub'a gitmemeli;
+# Streamlit Cloud arayüzünde Settings -> Secrets bölümüne girilir.
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ==============================================================================
+# 3. VERİTABANI (tefekkur_mevt.db / icerik_arsivi.db), WAL/SHM & GEÇİCİ DOSYALAR
+# ==============================================================================
+# Başlangıç kayıtları init_db() içinde oluşturulduğundan yerel DB ve
+# çalışma zamanı WAL/SHM dosyaları repoya gönderilmez.
 *.db
 *.db-wal
 *.db-shm
-.streamlit/secrets.toml
+*.db-journal
+*.sqlite
+*.sqlite3
+
+logs/
+*.log
+temp/
+tmp/
+outputs/
+*.bak
+*.tmp
+*.zip
+*.7z
+*.tar.gz
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.docx
+
+# Repoda tutulması istenen örnek şablonlar varsa aşağıdakileri açabilirsiniz:
+# !templates/*.xlsx
+# !templates/*.csv
+
+# ==============================================================================
+# 4. İŞLETİM SİSTEMİ, BETİKLER & IDE / EDİTÖR DOSYALARI
+# ==============================================================================
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+._*
+*~
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*.swn
+baslat.bat
