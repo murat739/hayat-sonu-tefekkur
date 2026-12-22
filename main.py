@@ -29,7 +29,7 @@ def get_author_password() -> str:
             return str(st.secrets["AUTHOR_PASSWORD"])
     except Exception:
         pass
-    return os.environ.get("AUTHOR_PASSWORD", "1234")
+    return os.environ.get("AUTHOR_PASSWORD", "fika6002.")
 
 
 AUTHOR_PASSWORD = get_author_password()
@@ -44,6 +44,15 @@ CATEGORIES = [
     "Hikmetli Söz",
     "Özel İçerik",
 ]
+
+# Ayet, hadis, veli sözü, dua ve hikmetli sözler asla bölünmez
+PROTECTED_CATEGORIES = {
+    "Ayet-i Kerime",
+    "Hadis-i Şerif",
+    "Veli Görüşü",
+    "Dua Metni",
+    "Hikmetli Söz",
+}
 
 DEFAULT_QUOTES = [
     (
@@ -264,13 +273,15 @@ def restore_default_quotes() -> None:
             raise
 
 
-def split_long_text_to_sentences(text: str) -> list[str]:
+def split_long_text_to_sentences(text: str, category: str = "") -> list[str]:
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
     if not cleaned:
         return []
+    if (category or "").strip() in PROTECTED_CATEGORIES:
+        return [cleaned]
     protected = re.sub(r"\b(Hz|Sf|Kr|Dr|Prof|MÖ|MS)\.", r"\1<DOT>", cleaned)
     parts = re.split(r"(?<=[.!?…:;])\s+", protected)
-    return [p.replace("<DOT>", ".").strip() for p in parts if p.strip()]
+    return [p.replace("<DOT>", ".").strip() for p in parts if p.strip()] or [cleaned]
 
 
 init_db()
@@ -497,7 +508,7 @@ st.markdown(
 )
 
 # ==========================================
-# İNTERAKTİF SAHNE (KAYIT / CÜMLE / KELİME KAYAR YAZI)
+# İNTERAKTİF SAHNE (KAYIT DÖNGÜSÜ / KAYAR YAZI)
 # ==========================================
 quotes = get_all_quotes()
 payload = [{"kategori": k, "metin": m, "kaynak": s} for _, k, m, s in quotes]
@@ -614,13 +625,7 @@ stage_html = f"""
   <div class="player-card">
     <div class="mode-bar">
       <div>
-        <label for="tokenMode">Akış Modu: </label>
-        <select id="tokenMode">
-          <option value="record">Kayıt Döngüsü</option>
-          <option value="sentence" selected>Cümle Cümle</option>
-          <option value="word">Kelime Kelime</option>
-        </select>
-        <label for="styleMode" style="margin-left:6px;">Görünüm: </label>
+        <label for="styleMode">Görünüm: </label>
         <select id="styleMode">
           <option value="marquee" selected>Kayan Şerit</option>
           <option value="static">Sabit Sahne</option>
@@ -668,6 +673,14 @@ stage_html = f"""
       }});
 
       const quotes = {quotes_json};
+      const PROTECTED_CATEGORIES = new Set([
+        "Ayet-i Kerime",
+        "Hadis-i Şerif",
+        "Veli Görüşü",
+        "Dua Metni",
+        "Hikmetli Söz"
+      ]);
+
       const stage = document.getElementById("stage");
       const badge = document.getElementById("badge");
       const marqueeWrap = document.getElementById("marqueeWrap");
@@ -683,7 +696,6 @@ stage_html = f"""
       const shuffleBtn = document.getElementById("shuffleBtn");
       const speedRange = document.getElementById("speedRange");
       const speedLabel = document.getElementById("speedLabel");
-      const tokenMode = document.getElementById("tokenMode");
       const styleMode = document.getElementById("styleMode");
 
       let qIdx = 0;
@@ -695,14 +707,14 @@ stage_html = f"""
       let marqueeX = 0;
       let lastTick = performance.now();
 
-      function tokenize(text, mode) {{
-        const clean = (text || "").replace(/\\s+/g, " ").trim();
+      function isProtectedCategory(cat) {{
+        return PROTECTED_CATEGORIES.has((cat || "").trim());
+      }}
+
+      function tokenize(item) {{
+        const clean = (item && item.metin ? item.metin : "").replace(/\\s+/g, " ").trim();
         if (!clean) return [];
-        if (mode === "record") return [clean];
-        if (mode === "word") return clean.split(" ");
-        const protectedText = clean.replace(/\\b(Hz|Sf|Kr|Dr|Prof|MÖ|MS)\\./g, "$1<DOT>");
-        const parts = protectedText.split(/(?<=[.!?…:;])\\s+/).map(s => s.replace(/<DOT>/g, ".").trim()).filter(Boolean);
-        return parts.length ? parts : [clean];
+        return [clean];
       }}
 
       function syncIframeHeight() {{
@@ -735,29 +747,27 @@ stage_html = f"""
         }}
         qIdx = ((qIdx % quotes.length) + quotes.length) % quotes.length;
         const item = quotes[qIdx];
-        chunks = tokenize(item.metin, tokenMode.value);
+        chunks = tokenize(item);
         if (!chunks.length) chunks = [""];
-        cIdx = ((cIdx % chunks.length) + chunks.length) % chunks.length;
-        const currentChunk = chunks[cIdx];
+        cIdx = 0;
+        const currentChunk = chunks[0];
 
         const applyText = () => {{
           badge.textContent = item.kategori || "İçerik";
           quoteSource.textContent = item.kaynak || "";
           counter.textContent = `${{qIdx + 1}} / ${{quotes.length}}`;
-          chunkInfo.textContent = tokenMode.value === "record"
-            ? `${{item.metin.length}} kar.`
-            : `Parça ${{cIdx + 1}} / ${{chunks.length}}`;
+          chunkInfo.textContent = "Bütün kayıt";
 
           if (styleMode.value === "marquee") {{
             marqueeWrap.style.display = "flex";
             quoteText.style.display = "none";
-            marqueeTrack.style.fontSize = tokenMode.value === "word" ? "2.1rem" : "1.35rem";
+            marqueeTrack.style.fontSize = "1.35rem";
             marqueeTrack.textContent = currentChunk;
             prepareMarquee();
           }} else {{
             marqueeWrap.style.display = "none";
             quoteText.style.display = "block";
-            quoteText.style.fontSize = tokenMode.value === "word" ? "2.2rem" : "";
+            quoteText.style.fontSize = "";
             quoteText.textContent = currentChunk;
           }}
           syncIframeHeight();
@@ -778,17 +788,12 @@ stage_html = f"""
 
       function advanceChunk(dir = 1) {{
         if (!quotes.length) return;
-        const nextC = cIdx + dir;
-        if (nextC >= 0 && nextC < chunks.length) {{
-          cIdx = nextC;
-        }} else if (dir > 0) {{
-          cIdx = 0;
+        if (dir > 0) {{
           qIdx = (qIdx + 1) % quotes.length;
         }} else {{
           qIdx = (qIdx - 1 + quotes.length) % quotes.length;
-          const prevChunks = tokenize(quotes[qIdx].metin, tokenMode.value);
-          cIdx = Math.max(prevChunks.length - 1, 0);
         }}
+        cIdx = 0;
         renderCurrent(true);
       }}
 
@@ -813,7 +818,6 @@ stage_html = f"""
         durationMs = sec * 1000;
         elapsedMs = 0;
       }});
-      tokenMode.addEventListener("change", () => {{ cIdx = 0; renderCurrent(true); }});
       styleMode.addEventListener("change", () => {{ renderCurrent(true); }});
 
       function loop(now) {{
@@ -905,13 +909,13 @@ with st.expander("✍️ Yazar Girişi ve İçerik Yönetim Paneli", expanded=st
                 placeholder="Ne kadar uzun olursa olsun dua, münacat veya hikmetli sözü buraya kopyalayıp yapıştırın...",
             )
             split_on_save = st.checkbox(
-                "Kaydederken uzun metni cümlelere bölüp ayrı kayıtlar hâlinde ekle",
+                "Kaydederken uzun metni cümlelere bölüp ayrı kayıtlar hâlinde ekle (Ayet/Veli bölünmez)",
                 value=False,
             )
             if st.form_submit_button("Veritabanına Ekle"):
                 if metin.strip():
-                    if split_on_save:
-                        parts = split_long_text_to_sentences(metin)
+                    if split_on_save and kat not in PROTECTED_CATEGORIES:
+                        parts = split_long_text_to_sentences(metin, category=kat)
                         base_src = kaynak.strip() or "Özel Derleme"
                         for idx, part in enumerate(parts, start=1):
                             add_quote(kat, part, f"{base_src} ({idx}/{len(parts)})")
